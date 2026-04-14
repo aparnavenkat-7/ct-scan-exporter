@@ -1,0 +1,6 @@
+numpy
+scikit-image
+numpy-stl
+medmnist
+matplotlib
+scipy

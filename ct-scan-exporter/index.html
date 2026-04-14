@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>CT Scan → 3D CAD Exporter</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&display=swap");
+
+:root {
+  --blue: #00d4ff;
+  --purple: #7b2ff7;
+  --pink: #ff2d78;
+  --dark: #04040f;
+  --card: rgba(255,255,255,0.04);
+  --border: rgba(255,255,255,0.08);
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  font-family: "Inter", sans-serif;
+  background: var(--dark);
+  color: #fff;
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+
+#bg-canvas {
+  position: fixed; top:0; left:0;
+  width:100%; height:100%;
+  z-index:0; opacity:0.4; pointer-events:none;
+}
+
+.content { position:relative; z-index:1; }
+
+/* ── HERO ── */
+.hero {
+  min-height:100vh;
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center;
+  text-align:center; padding:2rem;
+}
+
+.badge {
+  display:inline-block;
+  background:linear-gradient(135deg,rgba(0,212,255,.15),rgba(123,47,247,.15));
+  border:1px solid rgba(0,212,255,.3);
+  color:var(--blue);
+  padding:.4rem 1.2rem; border-radius:999px;
+  font-size:.8rem; font-weight:600;
+  letter-spacing:.1em; text-transform:uppercase;
+  margin-bottom:2rem;
+  animation:fadeUp .6s ease both;
+}
+
+h1 {
+  font-size:clamp(2.5rem,7vw,5.5rem);
+  font-weight:900; line-height:1.05;
+  margin-bottom:1.5rem;
+  animation:fadeUp .6s .1s ease both;
+}
+
+h1 span {
+  background:linear-gradient(135deg,var(--blue),var(--purple),var(--pink));
+  -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+}
+
+.subtitle {
+  font-size:1.2rem; color:rgba(255,255,255,.5);
+  max-width:560px; line-height:1.7;
+  margin-bottom:3rem;
+  animation:fadeUp .6s .2s ease both;
+}
+
+/* ── SCANNER CARD ── */
+.scanner-card {
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:24px; padding:2.5rem;
+  width:100%; max-width:560px;
+  backdrop-filter:blur(20px);
+  animation:fadeUp .6s .3s ease both;
+  box-shadow:0 0 80px rgba(0,212,255,.08);
+}
+
+.scanner-card label {
+  display:block;
+  font-size:.8rem; font-weight:600;
+  letter-spacing:.08em; text-transform:uppercase;
+  color:rgba(255,255,255,.4); margin-bottom:1rem;
+}
+
+.slider-row { display:flex; align-items:center; gap:1rem; margin-bottom:1.5rem; }
+
+input[type=range] {
+  flex:1; -webkit-appearance:none;
+  height:4px; border-radius:2px;
+  background:linear-gradient(90deg,var(--blue),var(--purple));
+  outline:none;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance:none;
+  width:20px; height:20px; border-radius:50%;
+  background:#fff; box-shadow:0 0 12px var(--blue); cursor:pointer;
+}
+
+.scan-num {
+  font-size:1.4rem; font-weight:700;
+  color:var(--blue); min-width:48px; text-align:right;
+}
+
+.run-btn {
+  width:100%; padding:1rem; border:none; border-radius:14px;
+  background:linear-gradient(135deg,var(--blue),var(--purple));
+  color:#fff; font-size:1rem; font-weight:700;
+  letter-spacing:.05em; cursor:pointer; transition:all .3s;
+}
+.run-btn:hover { transform:translateY(-2px); box-shadow:0 12px 40px rgba(0,212,255,.3); }
+.run-btn:active { transform:translateY(0); }
+.run-btn.loading { opacity:.7; pointer-events:none; }
+
+/* ── RESULTS ── */
+#results {
+  display:none;
+  padding:0 2rem 6rem;
+  max-width:1200px; margin:0 auto;
+}
+
+.organ-title { text-align:center; margin-bottom:3rem; }
+.organ-title h2 {
+  font-size:2.5rem; font-weight:800;
+  background:linear-gradient(135deg,var(--blue),var(--purple));
+  -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+  margin-bottom:.5rem;
+}
+.organ-title p { color:rgba(255,255,255,.4); font-size:.95rem; }
+
+.stats-row {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  gap:1rem; margin-bottom:3rem;
+}
+
+.stat-card {
+  background:var(--card); border:1px solid var(--border);
+  border-radius:16px; padding:1.5rem; text-align:center;
+  backdrop-filter:blur(10px); transition:transform .3s;
+}
+.stat-card:hover { transform:translateY(-4px); }
+.stat-card .val {
+  font-size:1.7rem; font-weight:800;
+  background:linear-gradient(135deg,var(--blue),var(--purple));
+  -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+}
+.stat-card .lbl {
+  font-size:.75rem; color:rgba(255,255,255,.35);
+  text-transform:uppercase; letter-spacing:.08em; margin-top:.3rem;
+}
+
+/* ── IMAGES + VIEWER GRID ── */
+.viz-grid {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:1.5rem; margin-bottom:3rem;
+}
+@media(max-width:700px) { .viz-grid { grid-template-columns:1fr; } }
+
+.viz-card {
+  background:var(--card); border:1px solid var(--border);
+  border-radius:20px; overflow:hidden; backdrop-filter:blur(10px);
+}
+.viz-label {
+  padding:1rem 1.5rem;
+  font-size:.8rem; font-weight:600;
+  text-transform:uppercase; letter-spacing:.08em;
+  color:rgba(255,255,255,.4); border-bottom:1px solid var(--border);
+  display:flex; align-items:center; justify-content:space-between;
+}
+.viz-card img { width:100%; display:block; }
+
+/* ── THREE.JS INTERACTIVE VIEWER ── */
+#organ-viewer {
+  width:100%; height:360px; display:block;
+  background:transparent; cursor:grab;
+}
+#organ-viewer:active { cursor:grabbing; }
+
+.viewer-controls {
+  padding:.75rem 1.5rem;
+  font-size:.75rem; color:rgba(255,255,255,.25);
+  border-top:1px solid var(--border);
+  text-align:center;
+}
+
+/* ── DOWNLOAD ROW ── */
+.download-row {
+  display:grid; grid-template-columns:1fr 1fr; gap:1rem;
+}
+@media(max-width:500px) { .download-row { grid-template-columns:1fr; } }
+
+.dl-btn {
+  display:flex; align-items:center; gap:1rem;
+  padding:1.2rem 1.5rem; border-radius:16px;
+  text-decoration:none; font-weight:600;
+  transition:all .3s; border:1px solid var(--border);
+  background:var(--card); backdrop-filter:blur(10px); color:#fff;
+  cursor:pointer;
+}
+.dl-btn:hover { transform:translateY(-3px); box-shadow:0 12px 40px rgba(0,212,255,.15); border-color:var(--blue); }
+.dl-btn .icon { font-size:2rem; }
+.dl-btn .info .name { font-size:1rem; font-weight:700; }
+.dl-btn .info .size { font-size:.8rem; color:rgba(255,255,255,.35); margin-top:.2rem; }
+
+/* ── SPINNER ── */
+.spinner {
+  display:inline-block; width:18px; height:18px;
+  border:2px solid rgba(255,255,255,.3); border-top-color:#fff;
+  border-radius:50%; animation:spin .8s linear infinite;
+  margin-right:8px; vertical-align:middle;
+}
+
+/* ── FEATURES ── */
+.features {
+  padding:6rem 2rem; max-width:1100px;
+  margin:0 auto; text-align:center;
+}
+.features h2 { font-size:2.5rem; font-weight:800; margin-bottom:1rem; }
+.features > p { color:rgba(255,255,255,.4); margin-bottom:4rem; font-size:1.05rem; }
+.feat-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:1.5rem;
+}
+.feat-card {
+  background:var(--card); border:1px solid var(--border);
+  border-radius:20px; padding:2rem; backdrop-filter:blur(10px);
+  transition:all .3s; text-align:left;
+}
+.feat-card:hover { transform:translateY(-6px); border-color:rgba(0,212,255,.3); box-shadow:0 20px 60px rgba(0,212,255,.08); }
+.feat-icon { font-size:2.2rem; margin-bottom:1rem; }
+.feat-card h3 { font-size:1.1rem; font-weight:700; margin-bottom:.5rem; }
+.feat-card p { font-size:.875rem; color:rgba(255,255,255,.4); line-height:1.6; }
+
+/* ── ERROR TOAST ── */
+#error-toast {
+  display:none; position:fixed; bottom:2rem; left:50%;
+  transform:translateX(-50%);
+  background:#ff2d78; color:#fff;
+  padding:.8rem 1.5rem; border-radius:12px;
+  font-size:.9rem; font-weight:600;
+  z-index:999; max-width:500px; text-align:center;
+}
+
+@keyframes fadeUp { from{opacity:0;transform:translateY(24px)} to{opacity:1;transform:translateY(0)} }
+@keyframes spin { to{transform:rotate(360deg)} }
+</style>
+</head>
+<body>
+
+<canvas id="bg-canvas"></canvas>
+<div id="error-toast"></div>
+
+<div class="content">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="badge">🧬 AI-Powered Medical Imaging</div>
+    <h1>CT Scan to<br/><span>3D CAD Files</span></h1>
+    <p class="subtitle">Select a CT scan, instantly segment organs with AI, visualise in an interactive 3D viewer, and download production-ready STL and STEP files.</p>
+
+    <div class="scanner-card">
+      <label>Select CT Scan Index (0 – 970)</label>
+      <div class="slider-row">
+        <input type="range" id="scan-slider" min="0" max="970" value="0"
+               oninput="document.getElementById('scan-num').textContent=this.value"/>
+        <span class="scan-num" id="scan-num">0</span>
+      </div>
+      <button class="run-btn" id="run-btn" onclick="runPipeline()">
+        ▶ &nbsp; Run Pipeline
+      </button>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section class="features">
+    <h2>How It Works</h2>
+    <p>Four stages. Seconds to complete.</p>
+    <div class="feat-grid">
+      <div class="feat-card">
+        <div class="feat-icon">🔬</div>
+        <h3>CT Scan Input</h3>
+        <p>Loads real 3D CT scan data from a 971-scan annotated medical dataset — actual voxel volumes, not synthetic data.</p>
+      </div>
+      <div class="feat-card">
+        <div class="feat-icon">🧠</div>
+        <h3>AI Segmentation</h3>
+        <p>Automatically isolates the organ from surrounding tissue — liver, kidneys, spleen, pancreas and 7 more.</p>
+      </div>
+      <div class="feat-card">
+        <div class="feat-icon">📐</div>
+        <h3>Mesh Generation</h3>
+        <p>Marching Cubes converts the voxel mask to a smooth triangulated surface mesh with Gaussian pre-smoothing.</p>
+      </div>
+      <div class="feat-card">
+        <div class="feat-icon">💾</div>
+        <h3>STL + STEP Export</h3>
+        <p>STL for 3D printing. STEP encodes the real organ mesh as a B-Rep shell — editable in SolidWorks, FreeCAD, and Fusion 360.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- RESULTS (hidden until pipeline runs) -->
+  <div id="results">
+    <div class="organ-title">
+      <h2 id="res-organ">—</h2>
+      <p>Organ segmented, meshed, and exported</p>
+    </div>
+
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="val" id="res-verts">—</div>
+        <div class="lbl">Vertices</div>
+      </div>
+      <div class="stat-card">
+        <div class="val" id="res-faces">—</div>
+        <div class="lbl">Triangles</div>
+      </div>
+      <div class="stat-card">
+        <div class="val" id="res-x">—</div>
+        <div class="lbl">Width (mm)</div>
+      </div>
+      <div class="stat-card">
+        <div class="val" id="res-y">—</div>
+        <div class="lbl">Height (mm)</div>
+      </div>
+      <div class="stat-card">
+        <div class="val" id="res-z">—</div>
+        <div class="lbl">Depth (mm)</div>
+      </div>
+    </div>
+
+    <!-- Visualisations -->
+    <div class="viz-grid">
+
+      <!-- CT views image -->
+      <div class="viz-card">
+        <div class="viz-label">CT Scan Views + Segmentation Overlay</div>
+        <img id="res-views" src="" alt="CT views"/>
+      </div>
+
+      <!-- Interactive 3D viewer -->
+      <div class="viz-card">
+        <div class="viz-label">
+          <span>Interactive 3D Organ Viewer</span>
+          <span style="font-size:.7rem;color:rgba(255,255,255,.2)">drag to rotate · scroll to zoom</span>
+        </div>
+        <canvas id="organ-viewer"></canvas>
+        <div class="viewer-controls">Left-click drag to rotate · Scroll to zoom · Right-click drag to pan</div>
+      </div>
+
+    </div>
+
+    <!-- Downloads -->
+    <div class="download-row">
+      <a id="dl-stl" href="#" class="dl-btn" download="organ.stl">
+        <span class="icon">🖨️</span>
+        <div class="info">
+          <div class="name">Download STL</div>
+          <div class="size" id="dl-stl-size">3D Printing ready</div>
+        </div>
+      </a>
+      <a id="dl-step" href="#" class="dl-btn" download="organ.step">
+        <span class="icon">📐</span>
+        <div class="info">
+          <div class="name">Download STEP</div>
+          <div class="size" id="dl-step-size">SolidWorks · FreeCAD · Fusion 360</div>
+        </div>
+      </a>
+    </div>
+
+  </div><!-- /results -->
+
+</div><!-- /content -->
+
+<script>
+// ── BACKGROUND ANIMATION ──────────────────────────────────────────────────────
+(function() {
+  const canvas = document.getElementById("bg-canvas");
+  const renderer = new THREE.WebGLRenderer({canvas, alpha:true});
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+  camera.position.z = 30;
+
+  const geo = new THREE.BufferGeometry();
+  const count = 800;
+  const pos = new Float32Array(count * 3);
+  for(let i=0; i<count*3; i++) pos[i] = (Math.random()-0.5)*80;
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({color:0x00d4ff, size:0.15, transparent:true, opacity:0.6});
+  scene.add(new THREE.Points(geo, mat));
+
+  const sGeo = new THREE.IcosahedronGeometry(12, 2);
+  const sMat = new THREE.MeshBasicMaterial({color:0x7b2ff7, wireframe:true, transparent:true, opacity:0.08});
+  const sphere = new THREE.Mesh(sGeo, sMat);
+  scene.add(sphere);
+
+  window.addEventListener("resize", () => {
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+  });
+
+  (function anim() {
+    requestAnimationFrame(anim);
+    sphere.rotation.x += 0.001;
+    sphere.rotation.y += 0.0007;
+    renderer.render(scene, camera);
+  })();
+})();
+
+
+// ── INTERACTIVE 3D ORGAN VIEWER ───────────────────────────────────────────────
+let organViewer = null;
+
+function buildOrganViewer(vertsData, facesData) {
+  const canvas = document.getElementById("organ-viewer");
+
+  // Destroy previous renderer if any
+  if(organViewer && organViewer.renderer) {
+    organViewer.renderer.dispose();
+  }
+
+  const renderer = new THREE.WebGLRenderer({canvas, alpha:true, antialias:true});
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(canvas.clientWidth, canvas.clientHeight);
+  renderer.setClearColor(0x000000, 0);
+
+  const scene = new THREE.Scene();
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const camera = new THREE.PerspectiveCamera(45, w/h, 0.01, 100);
+  camera.position.set(0, 0, 3);
+
+  // Lighting
+  scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+  const key = new THREE.DirectionalLight(0x00d4ff, 1.2);
+  key.position.set(2, 3, 4);
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0x7b2ff7, 0.6);
+  fill.position.set(-3, -1, -2);
+  scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xffffff, 0.3);
+  rim.position.set(0, -3, -3);
+  scene.add(rim);
+
+  // Build geometry from verts + faces
+  const geometry = new THREE.BufferGeometry();
+
+  // Flat array of vertex positions
+  const positions = new Float32Array(vertsData.length * 3);
+  for(let i=0; i<vertsData.length; i++) {
+    positions[i*3]   = vertsData[i][0];
+    positions[i*3+1] = vertsData[i][1];
+    positions[i*3+2] = vertsData[i][2];
+  }
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+
+  // Flat array of face indices
+  const indices = new Uint32Array(facesData.length * 3);
+  for(let i=0; i<facesData.length; i++) {
+    indices[i*3]   = facesData[i][0];
+    indices[i*3+1] = facesData[i][1];
+    indices[i*3+2] = facesData[i][2];
+  }
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+
+  // Organ mesh — glossy blue material
+  const material = new THREE.MeshPhongMaterial({
+    color: 0x1a8fe3,
+    specular: 0x88ccff,
+    shininess: 60,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+  });
+
+  // Wireframe overlay
+  const wireMat = new THREE.MeshBasicMaterial({
+    color: 0x00d4ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.06,
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  const wire = new THREE.Mesh(geometry, wireMat);
+  scene.add(mesh);
+  scene.add(wire);
+
+  // Mouse orbit controls (no external lib needed)
+  let isDragging=false, isRight=false;
+  let lastX=0, lastY=0;
+  let rotX=0, rotY=0;
+  let panX=0, panY=0;
+  let zoom=3;
+
+  canvas.addEventListener("mousedown", e => {
+    isDragging=true; isRight=(e.button===2);
+    lastX=e.clientX; lastY=e.clientY;
+  });
+  canvas.addEventListener("contextmenu", e => e.preventDefault());
+  window.addEventListener("mouseup",  () => isDragging=false);
+  window.addEventListener("mousemove", e => {
+    if(!isDragging) return;
+    const dx=e.clientX-lastX, dy=e.clientY-lastY;
+    if(isRight) { panX+=dx*0.003; panY-=dy*0.003; }
+    else        { rotY+=dx*0.008; rotX+=dy*0.008; }
+    lastX=e.clientX; lastY=e.clientY;
+  });
+  canvas.addEventListener("wheel", e => {
+    zoom = Math.max(0.5, Math.min(8, zoom + e.deltaY*0.005));
+  }, {passive:true});
+
+  // Touch support
+  let lastTouchX=0, lastTouchY=0;
+  canvas.addEventListener("touchstart", e => { lastTouchX=e.touches[0].clientX; lastTouchY=e.touches[0].clientY; });
+  canvas.addEventListener("touchmove", e => {
+    e.preventDefault();
+    const dx=e.touches[0].clientX-lastTouchX, dy=e.touches[0].clientY-lastTouchY;
+    rotY+=dx*0.008; rotX+=dy*0.008;
+    lastTouchX=e.touches[0].clientX; lastTouchY=e.touches[0].clientY;
+  }, {passive:false});
+
+  // Render loop
+  let frameId;
+  function render() {
+    frameId = requestAnimationFrame(render);
+    mesh.rotation.x = rotX;
+    mesh.rotation.y = rotY + performance.now()*0.0003;
+    wire.rotation.copy(mesh.rotation);
+    camera.position.set(panX, panY, zoom);
+    renderer.render(scene, camera);
+  }
+  if(organViewer) cancelAnimationFrame(organViewer.frameId);
+  render();
+
+  organViewer = {renderer, frameId};
+}
+
+
+// ── ERROR TOAST ───────────────────────────────────────────────────────────────
+function showError(msg) {
+  const t = document.getElementById("error-toast");
+  t.textContent = "Error: " + msg;
+  t.style.display = "block";
+  setTimeout(() => t.style.display="none", 5000);
+}
+
+
+// ── MAIN PIPELINE FUNCTION ────────────────────────────────────────────────────
+async function runPipeline() {
+  const idx = document.getElementById("scan-slider").value;
+  const btn = document.getElementById("run-btn");
+  btn.classList.add("loading");
+  btn.innerHTML = `<span class="spinner"></span> Processing CT Scan #${idx}...`;
+
+  try {
+    const res = await fetch(`/api/process/${idx}`);
+
+    if(!res.ok) {
+      const err = await res.json().catch(() => ({error: `HTTP ${res.status}`}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+
+    // ── Populate stats ──
+    document.getElementById("res-organ").textContent = data.organ;
+    document.getElementById("res-verts").textContent = data.vertices.toLocaleString();
+    document.getElementById("res-faces").textContent = data.faces.toLocaleString();
+    document.getElementById("res-x").textContent = data.size_mm[0];
+    document.getElementById("res-y").textContent = data.size_mm[1];
+    document.getElementById("res-z").textContent = data.size_mm[2];
+
+    // ── CT views image ──
+    document.getElementById("res-views").src = "data:image/png;base64," + data.views_b64;
+
+    // ── Interactive 3D viewer ──
+    buildOrganViewer(data.mesh_verts, data.mesh_faces);
+
+    // ── Download buttons ──
+    const stlBlob  = new Blob([Uint8Array.from(atob(data.stl_b64),  c=>c.charCodeAt(0))], {type:"model/stl"});
+    const stepBlob = new Blob([new TextEncoder().encode(atob(data.step_b64))],             {type:"application/step"});
+
+    document.getElementById("dl-stl").href  = URL.createObjectURL(stlBlob);
+    document.getElementById("dl-step").href = URL.createObjectURL(stepBlob);
+    document.getElementById("dl-stl-size").textContent  = data.stl_kb  + " KB · 3D Printing";
+    document.getElementById("dl-step-size").textContent = data.step_kb + " KB · SolidWorks / FreeCAD";
+
+    // ── Show results section ──
+    const results = document.getElementById("results");
+    results.style.display = "block";
+    setTimeout(() => results.scrollIntoView({behavior:"smooth"}), 100);
+
+  } catch(e) {
+    showError(e.message);
+  }
+
+  btn.classList.remove("loading");
+  btn.innerHTML = "▶ &nbsp; Run Pipeline";
+}
+</script>
+</body>
+</html>
